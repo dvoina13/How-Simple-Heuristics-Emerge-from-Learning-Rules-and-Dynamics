@@ -45,9 +45,10 @@ def load_data(n_neurons = 100,
               lognormal_noise = False,
               untuned_neurons = False,
 
-              clip_fr = False,
+              clip_fr = True,
               centering = False,
               seed = 1,
+              pref_seed = None,
 
               batchsize=1):
 
@@ -55,9 +56,12 @@ def load_data(n_neurons = 100,
 
     if phase == "2":
         amplitude_ur = amplitude_or
+
+    # seed for which neurons are OR- vs UR-preferring (default: same as `seed`)
+    pref_seed = seed if pref_seed is None else pref_seed
         
-    X_train, y_train, pref_train = generate_dataset(n_neurons, n_samples_train, p_over, amplitude_or, amplitude_ur, baseline, amplitude_untuned, noise_or, noise_ur, noise_bg, noise_independent, use_noise_model, multiplicative_noise, poisson_noise, lognormal_noise, untuned_neurons, clip_fr = clip_fr, seed1 = seed, seed2 = seed)
-    X_test, y_test, pref_test = generate_dataset(n_neurons, n_samples_test, p_over, amplitude_or, amplitude_ur, baseline, amplitude_untuned, noise_or, noise_ur, noise_bg, noise_independent, use_noise_model, multiplicative_noise, untuned_neurons, clip_fr = clip_fr, seed1 = seed, seed2 = 100+seed)
+    X_train, y_train, pref_train = generate_dataset(n_neurons, n_samples_train, p_over, amplitude_or, amplitude_ur, baseline, amplitude_untuned, noise_or, noise_ur, noise_bg, noise_independent, use_noise_model, multiplicative_noise, poisson_noise, lognormal_noise, untuned_neurons, clip_fr = clip_fr, seed1 = pref_seed, seed2 = seed)
+    X_test, y_test, pref_test = generate_dataset(n_neurons, n_samples_test, p_over, amplitude_or, amplitude_ur, baseline, amplitude_untuned, noise_or, noise_ur, noise_bg, noise_independent, use_noise_model, multiplicative_noise, untuned_neurons, clip_fr = clip_fr, seed1 = pref_seed, seed2 = 100+seed)
 
     #center or not data
     if centering:
@@ -165,5 +169,3 @@ def generate_dataset(
         raise ValueError("Firing rate cannot be negative.")
         
     return X, y, pref_array
-
-

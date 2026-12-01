@@ -1,4 +1,4 @@
-#teacher-student on toy data; teacher backprop/GD; student learning rules
+#training heuristics on toy data; teacher backprop/GD; Hebbian/Oja/3-factor Hebbian learning rules
 import numpy as np
 import torch
 import random
@@ -101,20 +101,16 @@ train_dataloader, test_dataloader, X_train, y_train, X_test, y_test, tuning_grou
 #find tunings of neurons
 neurons_tuned_stim0, neurons_tuned_stim1, neurons_untuned = find_tuning(torch.tensor(X_train).squeeze(), torch.tensor(y_train), min_abs_dprime=0.2, seed=seed); tunings = [neurons_tuned_stim0, neurons_tuned_stim1, neurons_untuned]
 
-experiment_name = "Oja_unsupervised_onesW"; extra_name = "_seed" + str(seed); #"_different_init" #""
+experiment_name = learning_rule + "_"; extra_name = "_seed" + str(seed); #"_different_init" #""
 print("This is an " + experiment_name + " experiment")
 crit = "BCE"
 
 if "Hebbian" in experiment_name:
-    weights, bias, eta = train_Hebbian(teacher_network, X_train)
-elif "Oja_with_teacher" in experiment_name:
-    weights, bias, eta = train_oja(teacher_network, X_train)
-elif "Oja_unsupervised" in experiment_name:
-    weights, bias, eta, acc_arr = train_oja_unsupervised_(teacher_network, X_train, y_train, phase=phase, parameter_list = parameter_list)
-elif "Oja_with_bias_unsupervised" in experiment_name:
-    weights, bias, eta = train_oja_with_bias_unsupervised(teacher_network, X_train, gain_to_add)
-elif "3_factor_hebbian" in experiment_name:
-    weights, bias, eta = train_3factor_hebbian(teacher_network, X_train)
+    weights, bias, eta, acc_arr = train_hebbian_unsupervised(X_train, y_train, phase=phase, parameter_list = parameter_list)
+elif "Oja" in experiment_name:
+    weights, bias, eta, acc_arr = train_oja_unsupervised(X_train, y_train, phase=phase, parameter_list = parameter_list)
+elif "3_factor" in experiment_name:
+    weights, bias, eta, acc_arr, err_arr = train_3factor_oja(X_train, y_train, phase=phase, parameter_list = parameter_list)
 
 print("mean weight:", weights.mean(), weights.squeeze()[neurons_tuned_stim0].mean(), weights.squeeze()[neurons_tuned_stim1].mean())
 

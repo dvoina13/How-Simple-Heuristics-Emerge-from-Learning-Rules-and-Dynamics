@@ -400,100 +400,103 @@ def train_oja_unsupervised_adler(features, y, student_w_init=None, add_bias=Fals
 # Oja with switch, 2 pathways #
 ###############################
 
-def train_oja_switch(features, y, student_w_init=None, add_bias=False,
-                     init_state=None, n_epochs=40, eta_rel=0.5, bias_lr=0.5,
+def train_oja_switch(features, y, init_state=None, student_w_init=None,
+                     n_epochs=40, eta_rel=0.1, bias_lr=0.5,
                      alpha_err=0.05, alpha_pol=0.05, e_tol=0.2,
-                     w_inh=1.2, cost2=0.2, tau=20.0, u_init=(0.0, 0.0), eps=1e-6,
+                     w_inh=1.2, tau=100.0, u_init=(0.0, 0.0), eps=1e-6,
                      window=100, verbose=True):
-    """Two Oja readouts learned in parallel, with a gate that switches between them.
+    """Two Oja readouts learned in parallel on the same uncentred input, with a
+    symmetric winner-take-all gate between them.
  
-    Readouts (both unsupervised, same eta, same input):
-      y1 = w1.x + b1   uncentered Oja (gain=0). b1 tracks -mean(y1) but only
-                       sets the threshold; it never enters learning.
-                       -> summing heuristic under asymmetric representations.
-      y2 = w2.x + b2   centered Oja (gain=1): learns on y - y_mean.
-                       -> balanced heuristic.
+    The pathways differ in one thing only, the gain on the bias inside learning:
+      pathway 1 (gain 0): Oja on y1 = w1.x;  b1 only sets the decision threshold.
+                          -> summing heuristic under asymmetric representations
+      pathway 2 (gain 1): Oja on y2 = w2.x + b2;  b2 is part of learning, so the
+                          rule learns on the centred output.
+                          -> balanced heuristic
+    Both biases follow the same rule with the same rate (bias_lr): after the Oja
+    step, b_k is pushed toward a mean output of 0. The decision variable of
+    readout k is w_k.x + b_k for both pathways.
  
-    Each readout's sign from Oja is arbitrary, so each has a polarity s_k in
-    {-1, +1}: the sign of an EMA (rate `alpha_pol`) of y_k * (2*label - 1).
-    Each readout makes its own prediction, and its running error e_k is an
-    EMA (rate `alpha_err`) of its own mistakes.
+    Each readout's sign from Oja is arbitrary, so it has a polarity s_k = sign
+    of an EMA (rate alpha_pol) of y_k * (2*label - 1), estimated from past trials
+    only. Its running error e_k is an EMA (rate alpha_err) of its own mistakes,
+    scored before the current label updates the polarity.
  
-    Gate: winner-take-all between two units with mutual inhibition,
-        tau du1/dt = -u1 + [I1 - w_inh*u2]_+
-        tau du2/dt = -u2 + [I2 - w_inh*u1]_+
-    (Euler steps of one trial; `tau` is in trials). Inputs are capped
-    above-chance accuracy,
-        I_k = clip(1 - 2*e_k, 0, 1 - 2*e_tol),
-    so I_k = 0 at chance and saturates once the error is below `e_tol`.
-    Gate and output:
-        g = u2 / (u1 + u2 + eps),   y = (1 - g) * s1*y1 + g * s2*y2.
-    - "Good enough": once both readouts are under e_tol their inputs are
-      equal, so the unit that is already active stays active (satisficing).
-    - Penalty on change: with w_inh > 1 the winner sits at u_k = I_k and the
-      loser is silent until I_j > w_inh * I_k. w_inh is the switching cost:
-      the challenger needs w_inh times the incumbent's evidence.
-    - Cost: y2's input is reduced by `cost2`. While both readouts are good
-      enough, y1 (summing) has the larger input, so it wins in phase 1 and takes
-      back over in phase 3. Windows (cap = 1 - 2*e_tol):
-        phase 2 switch to y2:  cost2 < cap - w_inh * I1   (I1 = summing's input there)
-        phase 3 return to y1:  cost2 > cap * (1 - 1/w_inh)
-      With w_inh = 1.2, cap = 0.6: roughly 0.1 < cost2 < 0.3. cost2 = 0 gives the
-      plain gate (no return to summing in phase 3; phase 1 decided by a race).
+    Gate: two rectified units with mutual inhibition (Euler steps, tau in trials)
+        tau du_k/dt = -u_k + [I_k - w_inh * u_j]_+,   I_k = clip(1 - 2 e_k, 0, 1 - 2 e_tol)
+        g = u2 / (u1 + u2 + eps),   y = (1 - g) s1 y1 + g s2 y2
+    Inputs saturate once e_k < e_tol ("good enough"), so with both readouts
+    good enough the incumbent stays; a challenger needs w_inh times the
+    incumbent's input to take over (switching penalty). No term favours
+    either pathway.
  
-    Timescales: y2 only behaves as centered Oja if b2 tracks the mean much
-    faster than w2 changes (bias_lr >> eta * lambda1). With bias_lr = 1000*eta
-    on the toy data the mean leaked into w2 and it never converged; 1e4*eta
-    worked. Re-check this ratio on your own data scale.
+    Hyperparameters (toy data, 1000 neurons, 1000 trials per phase, 40 epochs):
+      eta_rel = 0.1  learning rate eta = eta_rel / E|x|^2, set in the first
+                     phase and carried. At 0.5, stochastic kicks along the
+                     mean direction leave the phase-2 balanced weights with a
+                     random response to the mean input (spurious inactivation bias).
+      tau = 100      slow gate: it averages over the first trials, when both
+                     readouts are at chance, so the phase-1 winner is not
+                     decided by chance fluctuations of e_k. Gave summing ->
+                     balanced -> summing on 10/10 seeds at noise 0.1/0.1/5 and
+                     1/1/5 (phase-2 tuning drawn independently of phase 1).
+                     tau = 20 gave 7-8/10 in phase 1.
  
-    To carry state across phases, pass the returned `state` dict as
-    `init_state` of the next call (weights, biases, polarities, errors, u1, u2).
+    State: pass the `state` returned by the previous phase as `init_state`.
+    It holds w1, w2, b1, b2, eta, polarity EMAs c1, c2, errors e1, e2 and gate
+    units u1, u2. Without init_state, w1 = w2 = student_w_init (or a small
+    random vector), b1 = b2 = 0, errors at chance and gate units at u_init.
  
-    Returns (w1, b1, w2, b2, eta, acc_arr, gate_arr, err_arr, state), where
-    err_arr holds (e1, e2) per window. If `add_bias` is False, b1 and b2 are
-    replaced by the centering heuristic over the dataset.
+    Returns (w1, b1, w2, b2, eta, acc_arr, gate_arr, err_arr, state), with
+    w1, w2 as returned by Oja (polarity not applied; see oriented_readouts).
     """
     features, labels = _shuffle(features, y)
     n_features = features.shape[1]
     st = dict(init_state or {})
  
-    w1 = _init_weights(st.get("w1", student_w_init), n_features).reshape(-1)
-    w2 = _init_weights(st.get("w2", w1.clone()), n_features).reshape(-1)
+    if "w1" in st:
+        w1 = st["w1"].clone().reshape(-1); w2 = st["w2"].clone().reshape(-1)
+    else:
+        w1 = _init_weights(student_w_init, n_features).reshape(-1)
+        w2 = w1.clone()
     b1, b2 = st.get("b1", 0.0), st.get("b2", 0.0)
-    c1, c2 = st.get("c1", 0.0), st.get("c2", 0.0)      # polarity EMAs
-    e1, e2 = st.get("e1", 0.5), st.get("e2", 0.5)      # error EMAs, start at chance
+    c1, c2 = st.get("c1", 0.0), st.get("c2", 0.0)
+    e1, e2 = st.get("e1", 0.5), st.get("e2", 0.5)
     u1, u2 = st.get("u1", u_init[0]), st.get("u2", u_init[1])
     g = u2 / (u1 + u2 + eps)
     I_cap = 1 - 2 * e_tol
     dt_tau = 1.0 / tau
-    eta = eta_rel / (features ** 2).sum(1).mean().item()   # scale-free learning rate
+    # learning rate set once (first phase) and carried, so it does not change with input scale
+    eta = st.get("eta", eta_rel / (features ** 2).sum(1).mean().item())
  
-    acc_arr, gate_arr, err_arr = [], [], []
+    acc_arr, gate_arr, err_arr, u1_arr, u2_arr = [], [], [], [], []
     with torch.no_grad():
         for _ in range(n_epochs):
             correct = []
             for i, x in enumerate(features):
                 lab = labels[i]
+ 
+                # Pathway 1: Oja on w1.x (gain 0). Pathway 2: Oja on w2.x + b2 (gain 1).
+                # Same bias rule and rate for both; y_k is the post-update decision variable.
                 b1, y1 = _oja_bias_step(w1, b1, x, 0, eta, bias_lr)
                 b2, y2 = _oja_bias_step(w2, b2, x, 1, eta, bias_lr)
  
-                # Polarity of each readout (which side is class 1)
+                # Polarity from past trials; score this trial; then update polarity
+                s1, s2 = (1.0 if c1 >= 0 else -1.0), (1.0 if c2 >= 0 else -1.0)
+                e1 = (1 - alpha_err) * e1 + alpha_err * float((s1 * y1 > 0) != lab)
+                e2 = (1 - alpha_err) * e2 + alpha_err * float((s2 * y2 > 0) != lab)
                 t = 2 * lab - 1
                 c1 = (1 - alpha_pol) * c1 + alpha_pol * y1 * t
                 c2 = (1 - alpha_pol) * c2 + alpha_pol * y2 * t
-                s1, s2 = (1.0 if c1 >= 0 else -1.0), (1.0 if c2 >= 0 else -1.0)
- 
-                # Each readout's own error
-                e1 = (1 - alpha_err) * e1 + alpha_err * float((s1 * y1 > 0) != lab)
-                e2 = (1 - alpha_err) * e2 + alpha_err * float((s2 * y2 > 0) != lab)
  
                 # Combined output and its accuracy
                 y_out = (1 - g) * s1 * y1 + g * s2 * y2
                 correct.append(float((y_out > 0) == lab))
  
-                # Winner-take-all gate on capped above-chance accuracy
+                # Symmetric winner-take-all gate on capped above-chance accuracy
                 I1 = min(max(1 - 2 * e1, 0.0), I_cap)
-                I2 = min(max(1 - 2 * e2, 0.0), I_cap) - cost2   # cost of the balanced pathway
+                I2 = min(max(1 - 2 * e2, 0.0), I_cap)
                 u1, u2 = _wta_step(u1, u2, I1, I2, w_inh, dt_tau)
                 g = u2 / (u1 + u2 + eps)
  
@@ -502,15 +505,24 @@ def train_oja_switch(features, y, student_w_init=None, add_bias=False,
                     acc_arr.append(acc)
                     gate_arr.append(g)
                     err_arr.append((e1, e2))
+                    u1_arr.append(u1); u2_arr.append(u2)
                     if verbose:
                         print(f"i={i:5d}  acc={acc:.2f}  e1={e1:.3f}  e2={e2:.3f}  "
                               f"u1={u1:.3f}  u2={u2:.3f}  g={g:.3f}")
  
-    state = dict(w1=w1.clone(), w2=w2.clone(), b1=b1, b2=b2, c1=c1, c2=c2,
-                 e1=e1, e2=e2, u1=u1, u2=u2)
-    if not add_bias:
-        b1, b2 = _centering_bias(w1, features), _centering_bias(w2, features)
+    state = dict(w1=w1.clone(), w2=w2.clone(), b1=b1, b2=b2, eta=eta,
+                 c1=c1, c2=c2, e1=e1, e2=e2, u1=u1, u2=u2, u1_arr=u1_arr, u2_arr=u2_arr)
     return w1, b1, w2, b2, eta, acc_arr, gate_arr, err_arr, state
+ 
+ 
+def oriented_readouts(state):
+    """(w, b) of each readout with its polarity applied, so that w.x + b > 0
+    predicts label 1 for both: returns ((w1, b1), (w2, b2))."""
+    out = []
+    for k in ("1", "2"):
+        s = 1.0 if state["c" + k] >= 0 else -1.0
+        out.append((s * state["w" + k].reshape(-1).clone(), s * state["b" + k]))
+    return tuple(out)
     
 # --------------------------------------------------------------------------- #
 # Gradient-descent baseline (trains an nn.Linear-style network)

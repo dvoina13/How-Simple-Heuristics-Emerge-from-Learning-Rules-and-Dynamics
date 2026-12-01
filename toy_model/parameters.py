@@ -8,7 +8,7 @@ parser.add_argument("-epochs", type=int, default = 10, help="number of epochs du
 
 parser.add_argument("--noise_common", type=float, default = 0.1, help="How much noise in the data")
 parser.add_argument("--noise_group", type=float, default = 0.1, help="How much noise in the data")
-parser.add_argument("--noise_independent", type=float, default = 0.1, help="How much noise in the data")
+parser.add_argument("--noise_independent", type=float, default = 5.0, help="How much noise in the data")
 
 parser.add_argument("--add_const", type=float, default=0.0, help="Add constant to data (to get mean effects)")
 parser.add_argument("--p", type=float, default=0.99, help="How much to lesion the last year")
